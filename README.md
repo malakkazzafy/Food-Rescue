@@ -394,7 +394,7 @@ See [`documentation/data_dictionary.md`](documentation/data_dictionary.md) for c
 ## Contributors
 
 - Malak Kazzafy ([@malakkazzafy](https://github.com/malakkazzafy))
-- Alaa Ahmed
+- Alaa Ahmed ([@alaaelagaty](https://github.com/Alaa-Elagaty))
 - Shahd Hatem
 - Sara Khalid
 - Sherry Magdy
