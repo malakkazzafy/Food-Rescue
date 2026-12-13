@@ -91,6 +91,6 @@ These results apply to this synthetic dataset and fixed chronological split. Re-
 ## Important repository hygiene
 
 - Do not commit `.env` files, local SQLite databases, Python caches, virtual environments, or generated build output. The root `.gitignore` already excludes these.
-- The root frontend and `FrontEnd/` contain many identical files, but also have some differences. Do not delete either copy until the deployment root and active frontend workflow have been confirmed.
+- The root-level Next.js app is the single maintained frontend. The duplicate `FrontEnd/` copy has been removed.
 - `generate_data.py` is the canonical data generator; avoid maintaining a second copy of its logic in a notebook.
 - Keep the six n8n workflow JSON files: they represent different stages of the process, not duplicate workflows.
