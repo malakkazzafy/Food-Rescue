@@ -1,4 +1,4 @@
-# Data Dictionary & Assumptions (Phase 1, v2)
+# Data Dictionary & Assumptions 
 
 ## Files
 | File | Rows | Purpose |
