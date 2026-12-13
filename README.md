@@ -4,7 +4,7 @@ Food Rescue AI helps restaurants predict potential food surplus, identify safe d
 
 ## Repository layout
 
-- `app/`, `components/`, `lib/`, `public/` — Next.js frontend application.
+- `FrontEnd/` — complete Next.js frontend application and its configuration files.
 - `backend/` — FastAPI application, database models, services, and API tests.
 - `machine-learning/` — data preparation, model training, evaluation, and prediction API.
 - `data/` — CSV reference data and historical sales.
@@ -20,9 +20,8 @@ Food Rescue AI helps restaurants predict potential food surplus, identify safe d
 
 ## Run the frontend
 
-From the repository root:
-
 ```bash
+cd FrontEnd
 pnpm install
 pnpm dev
 ```
@@ -91,6 +90,6 @@ These results apply to this synthetic dataset and fixed chronological split. Re-
 ## Important repository hygiene
 
 - Do not commit `.env` files, local SQLite databases, Python caches, virtual environments, or generated build output. The root `.gitignore` already excludes these.
-- The root-level Next.js app is the single maintained frontend. The duplicate `FrontEnd/` copy has been removed.
+- The complete Next.js application is kept inside `FrontEnd/`; run frontend commands from that directory.
 - `generate_data.py` is the canonical data generator; avoid maintaining a second copy of its logic in a notebook.
 - Keep the six n8n workflow JSON files: they represent different stages of the process, not duplicate workflows.
