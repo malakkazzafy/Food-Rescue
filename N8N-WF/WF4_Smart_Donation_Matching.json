@@ -1,0 +1,136 @@
+{
+  "name": "WF4 - Smart Donation Matching",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "a4000000-0000-4000-8000-000000000001",
+      "name": "1. Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const date = $now.setZone('Africa/Cairo').toISODate();\nreturn [{ json: { date, restaurant_id: 'REST_01', workflow: 'WF4' } }];"
+      },
+      "id": "a4000000-0000-4000-8000-000000000002",
+      "name": "2. Prepare Matching Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/matching/run",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ { date: $json.date, restaurant_id: $json.restaurant_id } }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "a4000000-0000-4000-8000-000000000003",
+      "name": "3. Run Smart Donation Matching",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        700,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const r = $json;\nconst request = $('2. Prepare Matching Request').first().json;\nif (typeof r.offers_created !== 'number' || typeof r.offered_meals !== 'number' || !Array.isArray(r.offers) || !Array.isArray(r.unmatched)) {\n  throw new Error('WF4 backend response is missing expected fields. Check POST /matching/run response.');\n}\nreturn [{ json: {\n  workflow: 'WF4', date: request.date, restaurant_id: request.restaurant_id,\n  status: r.offers_created > 0 ? 'success' : 'warning',\n  surplus_rows: r.surplus_rows, offers_created: r.offers_created, offered_meals: r.offered_meals,\n  offers: r.offers, unmatched: r.unmatched, unmatched_count: r.unmatched.length,\n  message: r.offers_created > 0\n    ? `Created ${r.offers_created} donation offer(s), covering ${r.offered_meals} meals for ${request.restaurant_id} on ${request.date}.`\n    : `No donation offers were created for ${request.restaurant_id} on ${request.date}. Check eligible surplus and charity availability.`,\n  next_workflow: r.offers_created > 0 ? 'WF5 - Charity Confirmation & Pickup Coordination' : 'Review unmatched surplus and charity constraints'\n} }];"
+      },
+      "id": "a4000000-0000-4000-8000-000000000004",
+      "name": "4. Summarize Matching Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/logs",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ { workflow: 'WF4', status: $json.status, message: $json.message, payload: JSON.stringify($json) } }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "a4000000-0000-4000-8000-000000000005",
+      "name": "5. Log WF4 Result",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1190,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "1. Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "2. Prepare Matching Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2. Prepare Matching Request": {
+      "main": [
+        [
+          {
+            "node": "3. Run Smart Donation Matching",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3. Run Smart Donation Matching": {
+      "main": [
+        [
+          {
+            "node": "4. Summarize Matching Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4. Summarize Matching Results": {
+      "main": [
+        [
+          {
+            "node": "5. Log WF4 Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "tags": []
+}

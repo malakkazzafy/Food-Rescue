@@ -1,0 +1,4 @@
+storage_conditions,max_safe_hours_after_prep,is_eligible_default,notes
+Refrigerated (4°C),24,True,Safe if kept refrigerated and distributed before deadline
+Heated Holding (60°C),6,True,Must be delivered quickly before temperature drops
+Room Temp (22°C),2,False,High risk at room temperature; usually ineligible for donation

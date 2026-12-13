@@ -1,0 +1,233 @@
+{
+  "name": "WF1 - Daily Food Surplus Prediction",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 6
+            }
+          ]
+        }
+      },
+      "id": "a1000000-0000-4000-8000-000000000001",
+      "name": "1. Daily Schedule (6 AM)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [240, 360]
+    },
+    {
+      "parameters": {
+        "jsCode": "const date = $now.setZone('Africa/Cairo').toISODate();\nreturn [{ json: { date, workflow: 'WF1' } }];"
+      },
+      "id": "a1000000-0000-4000-8000-000000000002",
+      "name": "2. Set Prediction Date",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 360]
+    },
+    {
+      "parameters": {
+        "url": "=http://host.docker.internal:8000/sales/planned-production?date={{ $json.date }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "a1000000-0000-4000-8000-000000000003",
+      "name": "3. Get Planned Production",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [700, 360]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $json.items;\nconst date = $('2. Set Prediction Date').first().json.date;\nif (!Array.isArray(items)) throw new Error('Backend response is invalid: expected an items array.');\nif (items.length === 0) return [{ json: { date, hasItems: false, message: 'No planned production records were returned.' } }];\nfor (const [i, item] of items.entries()) {\n  for (const key of ['restaurant_id', 'food_id', 'shift', 'date', 'quantity_produced']) {\n    if (item[key] === undefined || item[key] === null) throw new Error(`Planned item ${i} is missing ${key}.`);\n  }\n  if (Number(item.quantity_produced) <= 0) throw new Error(`Planned item ${i} has invalid quantity_produced.`);\n}\nreturn [{ json: { date, hasItems: true, items, itemCount: items.length } }];"
+      },
+      "id": "a1000000-0000-4000-8000-000000000004",
+      "name": "4. Validate Planned Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [940, 360]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a1000000-0000-4000-8000-000000000005",
+              "leftValue": "={{ $json.hasItems }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1000000-0000-4000-8000-000000000006",
+      "name": "5. Any Planned Items?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1180, 360]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8001/predict",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ { items: $json.items } }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "a1000000-0000-4000-8000-000000000007",
+      "name": "6. Predict Demand with ML API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1420, 280]
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $json;\nconst expectedDate = $('2. Set Prediction Date').first().json.date;\nif (!Array.isArray(response.predictions) || response.predictions.length === 0) throw new Error('ML API returned no predictions.');\nif (response.count !== response.predictions.length) throw new Error('ML API count does not match predictions length.');\nfor (const [i, p] of response.predictions.entries()) {\n  const required = ['restaurant_id','food_id','shift','quantity_produced','predicted_sales','expected_surplus','prediction_date'];\n  for (const key of required) if (p[key] === undefined || p[key] === null) throw new Error(`ML prediction ${i} is missing ${key}.`);\n  if (p.prediction_date !== expectedDate) throw new Error(`ML prediction ${i} has unexpected date ${p.prediction_date}.`);\n  if (Number(p.predicted_sales) > Number(p.quantity_produced)) throw new Error(`ML prediction ${i}: predicted sales exceed production.`);\n  if (Number(p.expected_surplus) !== Number(p.quantity_produced) - Number(p.predicted_sales)) throw new Error(`ML prediction ${i}: surplus calculation is inconsistent.`);\n}\nreturn [{ json: { date: expectedDate, count: response.count, total_expected_surplus: response.total_expected_surplus, predictions: response.predictions, model_name: response.predictions[0].model_name, model_mae: response.predictions[0].model_mae } }];"
+      },
+      "id": "a1000000-0000-4000-8000-000000000008",
+      "name": "7. Validate ML Predictions",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1660, 280]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/predictions",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ { predictions: $json.predictions } }}",
+        "options": {
+          "timeout": 60000
+        }
+      },
+      "id": "a1000000-0000-4000-8000-000000000009",
+      "name": "8. Save Predictions in Backend",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1900, 280]
+    },
+    {
+      "parameters": {
+        "url": "=http://host.docker.internal:8000/predictions/surplus-summary?date={{ $('2. Set Prediction Date').first().json.date }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "a1000000-0000-4000-8000-000000000010",
+      "name": "9. Get Restaurant Surplus Summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2140, 280]
+    },
+    {
+      "parameters": {
+        "jsCode": "const restaurants = $input.all().map(x => x.json);\nconst atRisk = [];\nfor (const restaurant of restaurants) {\n  for (const item of (restaurant.items || [])) {\n    if (item.at_risk && Number(item.expected_surplus) > 0) atRisk.push({ restaurant_id: restaurant.restaurant_id, restaurant_name: restaurant.name, food_id: item.food_id, food_item: item.food_item, shift: item.shift, expected_surplus: item.expected_surplus });\n  }\n}\nconst total = restaurants.reduce((sum, r) => sum + Number(r.total_expected_surplus || 0), 0);\nreturn [{ json: { workflow: 'WF1', date: $('2. Set Prediction Date').first().json.date, status: 'success', restaurants_processed: restaurants.length, total_expected_surplus: total, at_risk_item_count: atRisk.length, at_risk_items: atRisk, next_workflow: 'WF2 - Morning Charity Notification' } }];"
+      },
+      "id": "a1000000-0000-4000-8000-000000000011",
+      "name": "10. Identify At-Risk Food and Prepare Output",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2380, 280]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/logs",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ { workflow: 'WF1', status: 'success', message: `Predictions saved and surplus summary generated for ${$json.date}. At-risk items: ${$json.at_risk_item_count}.`, payload: JSON.stringify($json) } }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "a1000000-0000-4000-8000-000000000012",
+      "name": "11. Log Successful WF1 Run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2620, 280]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/logs",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ { workflow: 'WF1', status: 'warning', message: `No planned production records found for ${$json.date}. Prediction run was skipped.`, payload: JSON.stringify($json) } }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "a1000000-0000-4000-8000-000000000013",
+      "name": "No Data - Log Warning",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1420, 500]
+    }
+  ],
+  "connections": {
+    "1. Daily Schedule (6 AM)": {
+      "main": [[{ "node": "2. Set Prediction Date", "type": "main", "index": 0 }]]
+    },
+    "2. Set Prediction Date": {
+      "main": [[{ "node": "3. Get Planned Production", "type": "main", "index": 0 }]]
+    },
+    "3. Get Planned Production": {
+      "main": [[{ "node": "4. Validate Planned Data", "type": "main", "index": 0 }]]
+    },
+    "4. Validate Planned Data": {
+      "main": [[{ "node": "5. Any Planned Items?", "type": "main", "index": 0 }]]
+    },
+    "5. Any Planned Items?": {
+      "main": [
+        [{ "node": "6. Predict Demand with ML API", "type": "main", "index": 0 }],
+        [{ "node": "No Data - Log Warning", "type": "main", "index": 0 }]
+      ]
+    },
+    "6. Predict Demand with ML API": {
+      "main": [[{ "node": "7. Validate ML Predictions", "type": "main", "index": 0 }]]
+    },
+    "7. Validate ML Predictions": {
+      "main": [[{ "node": "8. Save Predictions in Backend", "type": "main", "index": 0 }]]
+    },
+    "8. Save Predictions in Backend": {
+      "main": [[{ "node": "9. Get Restaurant Surplus Summary", "type": "main", "index": 0 }]]
+    },
+    "9. Get Restaurant Surplus Summary": {
+      "main": [[{ "node": "10. Identify At-Risk Food and Prepare Output", "type": "main", "index": 0 }]]
+    },
+    "10. Identify At-Risk Food and Prepare Output": {
+      "main": [[{ "node": "11. Log Successful WF1 Run", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Cairo"
+  },
+  "pinData": {},
+  "tags": []
+}

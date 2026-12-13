@@ -1,0 +1,185 @@
+{
+  "name": "WF6 - Daily Reporting & Analytics",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "f6a1b111-1111-4111-8111-111111111111",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "5 0 * * *"
+            }
+          ]
+        }
+      },
+      "id": "f6a2b222-2222-4222-8222-222222222222",
+      "name": "Daily at 00:05",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Report the previous complete calendar day in Egypt time.\nconst parts = new Intl.DateTimeFormat('en-CA', {\n  timeZone: 'Africa/Cairo',\n  year: 'numeric', month: '2-digit', day: '2-digit'\n}).formatToParts(new Date());\n\nconst p = Object.fromEntries(parts.map(x => [x.type, x.value]));\nconst cairoToday = new Date(`${p.year}-${p.month}-${p.day}T12:00:00Z`);\ncairoToday.setUTCDate(cairoToday.getUTCDate() - 1);\nconst reportDate = [\n  cairoToday.getUTCFullYear(),\n  String(cairoToday.getUTCMonth() + 1).padStart(2, '0'),\n  String(cairoToday.getUTCDate()).padStart(2, '0')\n].join('-');\n\nreturn [{\n  json: {\n    date_from: reportDate,\n    date_to: reportDate,\n    report_date: reportDate,\n    backend_url: 'http://host.docker.internal:8000',\n    // Leave blank while backend API_KEY is unset.\n    // If API_KEY is configured, set the same key here.\n    api_key: ''\n  }\n}];\n"
+      },
+      "id": "f6a3c333-3333-4333-8333-333333333333",
+      "name": "Prepare Reporting Date",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $input.first().json;\nconst headers = cfg.api_key ? { 'X-API-Key': cfg.api_key } : {};\n\nasync function get(path) {\n  return await this.helpers.httpRequest({\n    method: 'GET',\n    url: `${cfg.backend_url}${path}`,\n    qs: { date_from: cfg.date_from, date_to: cfg.date_to },\n    headers,\n    json: true,\n    timeout: 30000\n  });\n}\n\nconst [summary, daily, accuracy, logs] = await Promise.all([\n  get.call(this, '/reports/summary'),\n  get.call(this, '/reports/daily'),\n  get.call(this, '/reports/prediction-accuracy'),\n  this.helpers.httpRequest({\n    method: 'GET',\n    url: `${cfg.backend_url}/logs`,\n    qs: { limit: 100 },\n    headers,\n    json: true,\n    timeout: 30000\n  })\n]);\n\nreturn [{\n  json: {\n    ...cfg,\n    summary,\n    daily,\n    accuracy,\n    logs,\n    fetched_at: new Date().toISOString()\n  }\n}];\n"
+      },
+      "id": "f6a4d444-4444-4444-8444-444444444444",
+      "name": "Fetch Backend Reports",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        740,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json;\nconst s = d.summary || {};\nconst a = d.accuracy || {};\nconst runs = s.workflow_runs || {};\nconst status = s.donations_by_status || {};\nconst n = (v) => Number(v ?? 0).toLocaleString('en-US');\nconst pct = (v) => v == null ? 'N/A' : `${(Number(v) * 100).toFixed(1)}%`;\nconst safe = (v) => String(v ?? 'N/A').replace(/[&<>\"]/g, c => ({\n  '&':'&amp;', '<':'&lt;', '>':'&gt;', '\"':'&quot;'\n}[c]));\n\nconst rows = [\n  ['Actual surplus', n(s.total_actual_surplus)],\n  ['Eligible surplus', n(s.eligible_surplus)],\n  ['Ineligible surplus', n(s.ineligible_surplus)],\n  ['Meals offered', n(s.meals_offered)],\n  ['Meals accepted', n(s.meals_accepted)],\n  ['Meals donated / picked up', n(s.meals_donated)],\n  ['Unrescued surplus (estimated)', n(s.meals_wasted)],\n  ['Donation rate', pct(s.donation_rate)],\n  ['Matching success rate', pct(s.matching_success_rate)],\n  ['Successful workflow runs', n(runs.success)],\n  ['Failed workflow runs', n(runs.failed)]\n];\n\nconst tableRows = rows.map(([k,v]) =>\n  `<tr><td style=\"padding:8px;border-bottom:1px solid #e5e7eb\">${safe(k)}</td><td style=\"padding:8px;border-bottom:1px solid #e5e7eb;text-align:right\"><b>${safe(v)}</b></td></tr>`\n).join('');\n\nconst dailyRows = Array.isArray(d.daily) ? d.daily.map(day =>\n  `<tr><td style=\"padding:6px;border-bottom:1px solid #eee\">${safe(day.date_from)}</td><td style=\"padding:6px;text-align:right\">${n(day.total_actual_surplus)}</td><td style=\"padding:6px;text-align:right\">${n(day.meals_donated)}</td></tr>`\n).join('') : '';\n\nconst html = `<!doctype html><html><body style=\"font-family:Arial,sans-serif;color:#1f2937;max-width:720px;margin:auto\">\n  <h2 style=\"color:#166534\">Food Rescue AI — Daily Report</h2>\n  <p><b>Reporting date:</b> ${safe(d.report_date)}</p>\n  <h3>Impact & Operations</h3>\n  <table style=\"border-collapse:collapse;width:100%\">${tableRows}</table>\n  <h3>Prediction Performance</h3>\n  <table style=\"border-collapse:collapse;width:100%\">\n    <tr><td style=\"padding:7px\">Compared items</td><td style=\"text-align:right\">${n(a.compared_items)}</td></tr>\n    <tr><td style=\"padding:7px\">Prediction MAE (meals)</td><td style=\"text-align:right\">${a.mae_surplus == null ? 'N/A' : safe(a.mae_surplus)}</td></tr>\n    <tr><td style=\"padding:7px\">Flagged items</td><td style=\"text-align:right\">${n(a.flagged_items)}</td></tr>\n    <tr><td style=\"padding:7px\">Predicted total</td><td style=\"text-align:right\">${n(a.predicted_total)}</td></tr>\n    <tr><td style=\"padding:7px\">Actual total (items with predictions)</td><td style=\"text-align:right\">${n(a.actual_total)}</td></tr>\n  </table>\n  <h3>Daily Breakdown</h3>\n  <table style=\"border-collapse:collapse;width:100%;width:100%\">\n    <tr><th style=\"text-align:left;padding:6px\">Date</th><th style=\"text-align:right\">Surplus</th><th style=\"text-align:right\">Donated</th></tr>\n    ${dailyRows || '<tr><td colspan=\"3\">No daily records returned.</td></tr>'}\n  </table>\n  <p style=\"font-size:12px;color:#6b7280\">Generated automatically by WF6. “Unrescued surplus” is the backend's total surplus minus picked-up quantity; it does not prove physical disposal.</p>\n  <p style=\"font-size:11px;color:#9ca3af\">Generated at ${safe(d.fetched_at)}</p>\n</body></html>`;\n\nreturn [{\n  json: {\n    ...d,\n    email_subject: `Food Rescue AI — Daily Report (${d.report_date})`,\n    email_html: html,\n    report_status: 'success'\n  }\n}];\n"
+      },
+      "id": "f6a5e555-5555-4555-8555-555555555555",
+      "name": "Build Email Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        980,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "ADMIN_EMAIL@example.com",
+        "subject": "={{ $json.email_subject }}",
+        "emailType": "html",
+        "message": "={{ $json.email_html }}",
+        "options": {}
+      },
+      "id": "f6a6f666-6666-4666-8666-666666666666",
+      "name": "Send Daily Report via Gmail",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1220,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const report = $('Build Email Report').first().json;\nconst cfg = {\n  workflow: 'WF6',\n  status: 'success',\n  message: `Daily analytics report emailed for ${report.report_date}`,\n  details: JSON.stringify({\n    date_from: report.date_from,\n    date_to: report.date_to,\n    compared_items: report.accuracy?.compared_items ?? 0,\n    failed_workflow_runs: report.summary?.workflow_runs?.failed ?? 0\n  })\n};\nconst headers = report.api_key ? { 'X-API-Key': report.api_key } : {};\nconst result = await this.helpers.httpRequest({\n  method: 'POST',\n  url: `${report.backend_url}/logs`,\n  headers,\n  body: cfg,\n  json: true,\n  timeout: 30000\n});\nreturn [{ json: { message: 'Report sent and WF6 execution logged.', log_result: result } }];\n"
+      },
+      "id": "f6a7a777-7777-4777-8777-777777777777",
+      "name": "Log Successful WF6 Run",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1480,
+        360
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Prepare Reporting Date",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily at 00:05": {
+      "main": [
+        [
+          {
+            "node": "Prepare Reporting Date",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Reporting Date": {
+      "main": [
+        [
+          {
+            "node": "Fetch Backend Reports",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Backend Reports": {
+      "main": [
+        [
+          {
+            "node": "Build Email Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Email Report": {
+      "main": [
+        [
+          {
+            "node": "Send Daily Report via Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Daily Report via Gmail": {
+      "main": [
+        [
+          {
+            "node": "Log Successful WF6 Run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Cairo",
+    "saveManualExecutions": true,
+    "saveExecutionProgress": true
+  },
+  "versionId": "980df9ea-eb95-41a8-8a2e-ad2a14a1efb0",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

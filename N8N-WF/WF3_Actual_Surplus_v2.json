@@ -1,0 +1,423 @@
+{
+  "name": "WF3 - Actual Surplus Calculation (v2)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "actual-surplus",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "d3000000-0000-4000-8000-000000000001",
+      "name": "1. Actual Shift Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        200
+      ],
+      "webhookId": "d3000000-0000-4000-8000-0000000000a1",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "WF3 Webhook Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const b = $json.body || {};\nconst err = (m) => [{ json: { valid: false, error: m } }];\nif (!b.restaurant_id) return err('restaurant_id is required');\nif (!/^\\d{4}-\\d{2}-\\d{2}$/.test(b.date || '')) return err('date must be YYYY-MM-DD');\nif (!['Morning', 'Afternoon', 'Evening'].includes(b.shift)) return err('shift must be Morning, Afternoon or Evening');\nif (!Array.isArray(b.items) || b.items.length === 0) return err('items must be a non-empty array');\nfor (const [i, it] of b.items.entries()) {\n  if (!it.food_id) return err(`item ${i}: food_id is required`);\n  if (!(Number(it.quantity_produced) > 0)) return err(`item ${i}: quantity_produced must be > 0`);\n  if (!(Number(it.quantity_sold) >= 0)) return err(`item ${i}: quantity_sold must be >= 0`);\n  if (Number(it.quantity_sold) > Number(it.quantity_produced)) return err(`item ${i}: quantity_sold cannot exceed quantity_produced`);\n}\nreturn [{ json: { valid: true, payload: { restaurant_id: b.restaurant_id, date: b.date, shift: b.shift, items: b.items } } }];"
+      },
+      "id": "d3000000-0000-4000-8000-000000000002",
+      "name": "2. Validate Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d3000000-0000-4000-8000-0000000000c1",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d3000000-0000-4000-8000-000000000003",
+      "name": "3. Input Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'rejected', error: $json.error } }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "d3000000-0000-4000-8000-000000000004",
+      "name": "3b. Respond Bad Request",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        740,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/sales/actual",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.payload }}",
+        "options": {}
+      },
+      "id": "d3000000-0000-4000-8000-000000000005",
+      "name": "4. Save Actual Surplus (backend)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        740,
+        120
+      ],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "const r = $json;\nconst p = $('2. Validate Input').first().json.payload;\nconst items = r.items || [];\nconst flagged = items.filter(x => x.flagged).map(x => ({ food_id: x.food_id, predicted_surplus: x.predicted_surplus, actual_surplus: x.actual_surplus, difference: x.prediction_error }));\nconst ineligible = items.filter(x => !x.is_eligible && x.actual_surplus > 0).map(x => ({ food_id: x.food_id, surplus: x.actual_surplus, reason: x.ineligible_reason }));\nreturn [{ json: {\n  restaurant_id: p.restaurant_id, date: p.date, shift: p.shift,\n  items_saved: r.count, total_actual_surplus: r.total_actual_surplus, total_eligible_surplus: r.total_eligible_surplus,\n  flagged_count: flagged.length, flagged, ineligible_count: ineligible.length, ineligible\n} }];"
+      },
+      "id": "d3000000-0000-4000-8000-000000000006",
+      "name": "5. Summarize and Flag Differences",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1000,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/logs",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ { workflow: 'WF3', status: $json.flagged_count > 0 ? 'warning' : 'success', message: `${$json.restaurant_id} ${$json.shift} ${$json.date}: actual surplus ${$json.total_actual_surplus} (eligible ${$json.total_eligible_surplus}), flagged ${$json.flagged_count}, ineligible ${$json.ineligible_count}`, payload: JSON.stringify($json) } }}",
+        "options": {}
+      },
+      "id": "d3000000-0000-4000-8000-000000000007",
+      "name": "6. Log WF3 Result",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1260,
+        0
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {}
+      },
+      "id": "d3000000-0000-4000-8000-000000000008",
+      "name": "7. Respond OK",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1260,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/logs",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ { workflow: 'WF3', status: 'failed', message: `Saving actual surplus failed for ${$('2. Validate Input').first().json.payload.restaurant_id}: ${JSON.stringify($json.error || '').slice(0, 300)}` } }}",
+        "options": {}
+      },
+      "id": "d3000000-0000-4000-8000-000000000009",
+      "name": "4b. Log Save Failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1000,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'failed', error: 'Could not save actual surplus. Please check the data and try again.' } }}",
+        "options": {
+          "responseCode": 502
+        }
+      },
+      "id": "d3000000-0000-4000-8000-000000000010",
+      "name": "4c. Respond Save Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1000,
+        440
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d3000000-0000-4000-8000-0000000000c2",
+              "leftValue": "={{ $json.flagged_count }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "d3000000-0000-4000-8000-000000000011",
+      "name": "8. Any Flagged Items?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1260,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const r = $json;\nconst lines = r.flagged.map(f => `• ${f.food_id}: predicted ${f.predicted_surplus}, actual ${f.actual_surplus} (diff ${f.difference > 0 ? '+' : ''}${f.difference})`);\nconst subject = `Prediction gap: ${r.restaurant_id} ${r.shift} ${r.date}`;\nconst text = `⚠️ ${subject}\\n${lines.join('\\n')}\\nTotal actual surplus: ${r.total_actual_surplus} meals`;\nreturn [{ json: { subject, text, html: text.replace(/\\n/g, '<br>') } }];"
+      },
+      "id": "d3000000-0000-4000-8000-000000000012",
+      "name": "9. Build Admin Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1500,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "8601361598",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "d3000000-0000-4000-8000-000000000013",
+      "name": "10. Alert Admin (Telegram)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1740,
+        180
+      ],
+      "webhookId": "d3000000-0000-4000-8000-0000000000a2",
+      "credentials": {
+        "telegramApi": {
+          "id": "KaCMBWd9l6ljBMlL",
+          "name": "Telegram account"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "sendTo": "malakkazzafy4114@gmail.com",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "d3000000-0000-4000-8000-000000000014",
+      "name": "11. Alert Admin (Email)",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1740,
+        340
+      ],
+      "webhookId": "d3000000-0000-4000-8000-0000000000a3",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "vYKQOwUjXyYoaBR3",
+          "name": "Gmail account 2"
+        }
+      },
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    }
+  ],
+  "connections": {
+    "1. Actual Shift Webhook": {
+      "main": [
+        [
+          {
+            "node": "2. Validate Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2. Validate Input": {
+      "main": [
+        [
+          {
+            "node": "3. Input Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3. Input Valid?": {
+      "main": [
+        [
+          {
+            "node": "4. Save Actual Surplus (backend)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "3b. Respond Bad Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4. Save Actual Surplus (backend)": {
+      "main": [
+        [
+          {
+            "node": "5. Summarize and Flag Differences",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "4b. Log Save Failure",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "4c. Respond Save Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "5. Summarize and Flag Differences": {
+      "main": [
+        [
+          {
+            "node": "6. Log WF3 Result",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "7. Respond OK",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "8. Any Flagged Items?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "8. Any Flagged Items?": {
+      "main": [
+        [
+          {
+            "node": "9. Build Admin Alert",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "9. Build Admin Alert": {
+      "main": [
+        [
+          {
+            "node": "10. Alert Admin (Telegram)",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "11. Alert Admin (Email)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Cairo"
+  },
+  "tags": []
+}

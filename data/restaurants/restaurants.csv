@@ -1,0 +1,7 @@
+restaurant_id,name,location,food_category,daily_production_target
+REST_01,Nile Bites,Nasr City,Egyptian,360
+REST_02,Cairo Grill,Maadi,Grill,300
+REST_03,Pasta & Co,Zamalek,Italian,240
+REST_04,Shawarma House,Dokki,Fast Food,420
+REST_05,Green Bowl,New Cairo,Healthy,210
+REST_06,Al-Sultan Kitchen,Heliopolis,Oriental,330

@@ -1,0 +1,6 @@
+model,MAE_sales,MAE_surplus,rank
+Linear Regression,3.102,3.102,1
+Gradient Boosting,3.131,3.131,2
+Random Forest,3.152,3.152,3
+XGBoost,3.175,3.175,4
+Baseline (group average),3.515,3.515,5

@@ -1,0 +1,353 @@
+{
+  "name": "WF2 - Morning Charity Notification (v3)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 7
+            }
+          ]
+        }
+      },
+      "id": "89e2339a-2ca1-40ed-a1d3-797e5a38477a",
+      "name": "1. Daily Schedule (7 AM)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -496,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const B = 'http://host.docker.internal:8000';\nconst WH = 'https://absolve-confirm-batting.ngrok-free.dev/webhook/charity-response';\nconst FORCE = false;   // true = allow re-sending today (for testing), false = send once per day\nconst isReminder = $input.first()?.json?.mode === 'reminder';   // true when started by the 10 AM trigger\nconst date = $now.setZone('Africa/Cairo').toISODate();\nconst get = (u) => this.helpers.httpRequest({ method: 'GET', url: u, json: true });\n\ntry {\n  // 1) duplicate protection: WF2 already ran successfully today -> stop\n  if (!FORCE) {\n    const logs = await get(`${B}/logs?workflow=WF2&status=success&limit=20`);\n    const doneToday = logs.some(l => String(l.created_at).startsWith(date) && String(l.message).startsWith('Reminder') === isReminder);\n    if (doneToday) return [];\n  }\n\n  const summary = await get(`${B}/predictions/surplus-summary?date=${date}`);\n  const charities = await get(`${B}/charities`);\n  const answered = new Set((await get(`${B}/charities/availability?date=${date}`)).map(a => a.charity_id));\n  const byId = Object.fromEntries(charities.map(c => [c.charity_id, c]));\n\n  const groups = {};\n  for (const r of summary) {\n    for (const it of r.items) {\n      if (!it.at_risk) continue;\n      const sug = await get(`${B}/charities/suitable?restaurant_id=${r.restaurant_id}&food_id=${it.food_id}&date=${date}&quantity=${it.expected_surplus}`);\n      for (const c of sug) {\n        if (answered.has(c.charity_id)) continue;   // already answered today\n        const g = (groups[c.charity_id] = groups[c.charity_id] || { lines: [], total: 0 });\n        g.lines.push(`• ${r.name}: ${it.food_item} (${it.shift}) ~${it.expected_surplus} meals`);\n        g.total += it.expected_surplus;\n      }\n    }\n  }\n\n  return Object.entries(groups).map(([id, g]) => {\n    const c = byId[id];\n    const yes = `${WH}?charity_id=${id}&date=${date}&status=available`;\n    const no = `${WH}?charity_id=${id}&date=${date}&status=unavailable`;\n    const head = `${isReminder ? 'Reminder: ' : ''}Food Rescue AI - expected surplus for ${date}`;\n    const intro = `Hi ${c.name}, ${isReminder ? 'we have not heard from you yet. ' : ''}early heads-up: up to ${g.total} meals may be available today (final numbers come this evening).`;\n    return { json: {\n      charity_id: id, name: c.name, email: c.email, telegram_chat_id: c.telegram_chat_id,\n      date, total: g.total, subject: head, is_reminder: isReminder,\n      tg_text: `<b>${head}</b>\\n${intro}\\n\\n${g.lines.join('\\n')}\\n\\nCan you receive food today?\\n<a href=\"${yes}\">✅ Yes, available</a>\\n<a href=\"${no}\">❌ Not today</a>`,\n      html: `<h3>${head}</h3><p>${intro}</p><p>${g.lines.join('<br>')}</p><p>Can you receive food today?</p><p><a href=\"${yes}\">✅ Yes, available</a> &nbsp; <a href=\"${no}\">❌ Not today</a></p>`\n    }};\n  });\n} catch (e) {\n  // log the failure, then fail the run\n  try {\n    await this.helpers.httpRequest({ method: 'POST', url: `${B}/logs`, json: true,\n      body: { workflow: 'WF2', status: 'failed', message: `WF2 build step failed: ${String(e.message).slice(0, 300)}` } });\n  } catch (_) {}\n  throw e;\n}"
+      },
+      "id": "37eb19e2-7dd5-4f25-98a7-90296465cdec",
+      "name": "2. Find Charities and Build Messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -256,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.telegram_chat_id }}",
+        "text": "={{ $json.tg_text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "30edd517-4797-402f-9c7b-a0ab30bc5bf2",
+      "name": "3. Send Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "946bdfcd-dae3-43fb-a40d-0ed52e881838",
+      "credentials": {
+        "telegramApi": {
+          "id": "KaCMBWd9l6ljBMlL",
+          "name": "Telegram account"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.email }}",
+        "subject": "={{ $json.subject }}",
+        "message": "={{ $json.html }}",
+        "options": {}
+      },
+      "id": "524a22f5-1ca4-4f22-bdb9-025108dc372f",
+      "name": "4. Send Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        160
+      ],
+      "webhookId": "1595990b-f27d-4bad-a90c-09d9be056f80",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "vYKQOwUjXyYoaBR3",
+          "name": "Gmail account 2"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ { workflow: 'WF2', status: 'success', message: `${$json.is_reminder ? 'Reminder sent to' : 'Notified'} ${$input.all().length} charities for ${$json.date}` } }}",
+        "options": {},
+        "url": "http://host.docker.internal:8000/logs"
+      },
+      "id": "890862b0-a538-4077-b8a4-7a69dfbdfca3",
+      "name": "5. Log WF2 Success",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        0,
+        340
+      ],
+      "executeOnce": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ { workflow: 'WF2', status: 'failed', message: `Send failed for ${$json.name || 'a charity'}: ${JSON.stringify($json.error || '').slice(0, 300)}` } }}",
+        "options": {},
+        "url": "http://host.docker.internal:8000/logs"
+      },
+      "id": "c3000000-0000-4000-8000-000000000001",
+      "name": "5b. Log Send Failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        300,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "path": "charity-response",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "bafa5a15-a5c7-4029-be43-9db7e824bac9",
+      "name": "6. Charity Answer Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -496,
+        560
+      ],
+      "webhookId": "b2000000-0000-4000-8000-0000000000a6"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ { date: $json.query.date, status: $json.query.status } }}",
+        "options": {},
+        "url": "=http://host.docker.internal:8000/charities/{{ $json.query.charity_id }}/availability"
+      },
+      "id": "05bf3beb-2c4b-4338-80d1-37dd60812a68",
+      "name": "7. Save Charity Availability",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        -256,
+        560
+      ],
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "Thank you! Your answer was saved. ✅",
+        "options": {}
+      },
+      "id": "fc3b6275-e704-41b0-a17b-69f0dc5f9a7e",
+      "name": "8. Thank You Page",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        -16,
+        540
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "Sorry, something went wrong. Please click the link again.",
+        "options": {
+          "responseCode": 500
+        }
+      },
+      "id": "c3000000-0000-4000-8000-000000000002",
+      "name": "8b. Error Page",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        -16,
+        700
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 10
+            }
+          ]
+        }
+      },
+      "id": "c3000000-0000-4000-8000-000000000003",
+      "name": "1b. Reminder Schedule (10 AM)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -496,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { mode: 'reminder' } }];"
+      },
+      "id": "c3000000-0000-4000-8000-000000000004",
+      "name": "1c. Mark As Reminder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -376,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "1. Daily Schedule (7 AM)": {
+      "main": [
+        [
+          {
+            "node": "2. Find Charities and Build Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1b. Reminder Schedule (10 AM)": {
+      "main": [
+        [
+          {
+            "node": "1c. Mark As Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1c. Mark As Reminder": {
+      "main": [
+        [
+          {
+            "node": "2. Find Charities and Build Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2. Find Charities and Build Messages": {
+      "main": [
+        [
+          {
+            "node": "3. Send Telegram",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "4. Send Email",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "5. Log WF2 Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3. Send Telegram": {
+      "main": [
+        [],
+        [
+          {
+            "node": "5b. Log Send Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4. Send Email": {
+      "main": [
+        [],
+        [
+          {
+            "node": "5b. Log Send Failure",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6. Charity Answer Webhook": {
+      "main": [
+        [
+          {
+            "node": "7. Save Charity Availability",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "7. Save Charity Availability": {
+      "main": [
+        [
+          {
+            "node": "8. Thank You Page",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "8b. Error Page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Africa/Cairo"
+  },
+  "tags": []
+}

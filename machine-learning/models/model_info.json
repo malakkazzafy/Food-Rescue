@@ -1,0 +1,21 @@
+{
+  "model_name": "Linear Regression",
+  "target": "quantity_sold",
+  "features": [
+    "restaurant_id",
+    "food_id",
+    "shift",
+    "day_of_week",
+    "is_weekend",
+    "quantity_produced",
+    "selling_price"
+  ],
+  "mae_sales_test": 3.102,
+  "baseline_mae_test": 3.515,
+  "best_ml_model": "Linear Regression",
+  "best_ml_mae_test": 3.102,
+  "beats_baseline": true,
+  "trained_on_rows": 4320,
+  "test_days": 20,
+  "trained_at": "2026-12-04 01:32"
+}

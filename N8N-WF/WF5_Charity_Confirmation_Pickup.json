@@ -1,0 +1,295 @@
+{
+  "name": "WF5 - Charity Confirmation & Pickup Coordination",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "wf5/charity-response",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "5f500000-0000-4000-8000-000000000001",
+      "name": "1. Charity Response Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        220,
+        220
+      ],
+      "webhookId": "5f5a0000-0000-4000-8000-000000000001"
+    },
+    {
+      "parameters": {
+        "jsCode": "const q = $json.query || {};\nconst donation_id = String(q.donation_id || '').trim();\nconst response = String(q.response || '').trim().toLowerCase();\nconst accepted_quantity = q.accepted_quantity === undefined || q.accepted_quantity === '' ? undefined : Number(q.accepted_quantity);\nconst note = q.note ? String(q.note).slice(0, 500) : 'Charity response submitted through WF5';\nif (!/^DON_[A-Z0-9]+$/.test(donation_id)) throw new Error('Missing or invalid donation_id.');\nif (!['accept','reject','partial'].includes(response)) throw new Error('response must be accept, reject, or partial.');\nif (response === 'partial' && (!Number.isInteger(accepted_quantity) || accepted_quantity <= 0)) throw new Error('For partial acceptance, provide accepted_quantity as a positive whole number.');\nreturn [{ json: { donation_id, response, ...(accepted_quantity !== undefined ? { accepted_quantity } : {}), note, api_url: `http://host.docker.internal:8000/donations/${encodeURIComponent(donation_id)}/respond` } }];"
+      },
+      "id": "5f500000-0000-4000-8000-000000000002",
+      "name": "2. Validate and Prepare Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.api_url }}",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ { response: $(\"2. Validate and Prepare Response\").first().json.response, accepted_quantity: $(\"2. Validate and Prepare Response\").first().json.accepted_quantity, note: $(\"2. Validate and Prepare Response\").first().json.note } }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "5f500000-0000-4000-8000-000000000003",
+      "name": "3. Save Charity Response",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/logs",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ { workflow: \"WF5\", status: \"success\", message: `Charity ${$(\"2. Validate and Prepare Response\").first().json.response} response saved for ${$json.id}. Status: ${$json.status}. Accepted: ${$json.accepted_quantity || 0}/${$json.offered_quantity} meals.`, payload: JSON.stringify($json) } }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "5f500000-0000-4000-8000-000000000004",
+      "name": "4. Log WF5 Charity Response",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        980,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ `Thank you! Your response has been saved. Donation: ${$(\"3. Save Charity Response\").first().json.id}. Status: ${$(\"3. Save Charity Response\").first().json.status}. Accepted quantity: ${$(\"3. Save Charity Response\").first().json.accepted_quantity || 0} meals.` }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/plain; charset=utf-8"
+              }
+            ]
+          }
+        }
+      },
+      "id": "5f500000-0000-4000-8000-000000000005",
+      "name": "5. Thank You Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1240,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "wf5/pickup-confirmation",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "5f500000-0000-4000-8000-000000000006",
+      "name": "6. Pickup Confirmation Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        220,
+        560
+      ],
+      "webhookId": "5f5a0000-0000-4000-8000-000000000002"
+    },
+    {
+      "parameters": {
+        "jsCode": "const q = $json.query || {};\nconst donation_id = String(q.donation_id || '').trim();\nif (!/^DON_[A-Z0-9]+$/.test(donation_id)) throw new Error('Missing or invalid donation_id.');\nconst picked_up_quantity = q.picked_up_quantity === undefined || q.picked_up_quantity === '' ? undefined : Number(q.picked_up_quantity);\nif (picked_up_quantity !== undefined && (!Number.isInteger(picked_up_quantity) || picked_up_quantity <= 0)) throw new Error('picked_up_quantity must be a positive whole number.');\nconst picked_up_by = q.picked_up_by ? String(q.picked_up_by).slice(0, 120) : 'Charity representative';\nif (!q.picked_up_at) throw new Error('picked_up_at is required so the backend can check the food safety deadline.');\nconst picked_up_at = String(q.picked_up_at);\nif (!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}$/.test(picked_up_at) || Number.isNaN(new Date(picked_up_at).getTime())) throw new Error('picked_up_at must use YYYY-MM-DDTHH:mm:ss (local project time, no Z).');\nconst body = { picked_up_by, picked_up_at, ...(picked_up_quantity !== undefined ? { picked_up_quantity } : {}) };\nreturn [{ json: { donation_id, body, api_url: `http://host.docker.internal:8000/donations/${encodeURIComponent(donation_id)}/pickup` } }];"
+      },
+      "id": "5f500000-0000-4000-8000-000000000007",
+      "name": "7. Validate and Prepare Pickup",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.api_url }}",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ $(\"7. Validate and Prepare Pickup\").first().json.body }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "5f500000-0000-4000-8000-000000000008",
+      "name": "8. Save Pickup Confirmation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/logs",
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ { workflow: \"WF5\", status: \"success\", message: `Pickup recorded for ${$json.id}: ${$json.picked_up_quantity} meals.`, payload: JSON.stringify($json) } }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "5f500000-0000-4000-8000-000000000009",
+      "name": "9. Log WF5 Pickup",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        980,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ `Pickup recorded successfully for donation ${$(\"8. Save Pickup Confirmation\").first().json.id}. Quantity: ${$(\"8. Save Pickup Confirmation\").first().json.picked_up_quantity} meals.` }}",
+        "options": {
+          "responseCode": 200,
+          "responseHeaders": {
+            "entries": [
+              {
+                "name": "Content-Type",
+                "value": "text/plain; charset=utf-8"
+              }
+            ]
+          }
+        }
+      },
+      "id": "5f500000-0000-4000-8000-000000000010",
+      "name": "10. Pickup Thank You Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1240,
+        560
+      ]
+    }
+  ],
+  "connections": {
+    "1. Charity Response Webhook": {
+      "main": [
+        [
+          {
+            "node": "2. Validate and Prepare Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2. Validate and Prepare Response": {
+      "main": [
+        [
+          {
+            "node": "3. Save Charity Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3. Save Charity Response": {
+      "main": [
+        [
+          {
+            "node": "4. Log WF5 Charity Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4. Log WF5 Charity Response": {
+      "main": [
+        [
+          {
+            "node": "5. Thank You Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6. Pickup Confirmation Webhook": {
+      "main": [
+        [
+          {
+            "node": "7. Validate and Prepare Pickup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "7. Validate and Prepare Pickup": {
+      "main": [
+        [
+          {
+            "node": "8. Save Pickup Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "8. Save Pickup Confirmation": {
+      "main": [
+        [
+          {
+            "node": "9. Log WF5 Pickup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "9. Log WF5 Pickup": {
+      "main": [
+        [
+          {
+            "node": "10. Pickup Thank You Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "tags": []
+}

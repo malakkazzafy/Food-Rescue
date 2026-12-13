@@ -1,0 +1,13 @@
+food_id,restaurant_id,food_item,food_category,selling_price,default_storage
+FOOD_01,REST_01,Koshary,Egyptian,60,Heated Holding (60°C)
+FOOD_02,REST_01,Molokhia & Rice,Egyptian,120,Heated Holding (60°C)
+FOOD_03,REST_02,Mixed Grill,Grill,220,Heated Holding (60°C)
+FOOD_04,REST_02,Grilled Chicken,Grill,160,Heated Holding (60°C)
+FOOD_05,REST_03,Alfredo Pasta,Italian,150,Heated Holding (60°C)
+FOOD_06,REST_03,Margherita Pizza,Italian,130,Heated Holding (60°C)
+FOOD_07,REST_04,Chicken Shawarma,Fast Food,85,Heated Holding (60°C)
+FOOD_08,REST_04,Beef Shawarma,Fast Food,95,Heated Holding (60°C)
+FOOD_09,REST_05,Quinoa Salad,Healthy,110,Refrigerated (4°C)
+FOOD_10,REST_05,Grilled Salmon Bowl,Healthy,210,Refrigerated (4°C)
+FOOD_11,REST_06,Fattah,Oriental,170,Heated Holding (60°C)
+FOOD_12,REST_06,Stuffed Vine Leaves,Oriental,130,Refrigerated (4°C)

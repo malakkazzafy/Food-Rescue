@@ -1,0 +1,5 @@
+charity_id,name,location,max_capacity_meals,accepted_categories,pickup_start,pickup_end,priority_score,email,telegram_chat_id
+CHAR_01,Resala Food Bank,Nasr City,150,Egyptian;Oriental;Grill,16:30,23:00,0.92,malakkazzafy4114@gmail.com,8601361598
+CHAR_02,Maadi Care,Maadi,100,Grill;Healthy;Italian,17:00,22:30,0.88,malakkazzafy4114@gmail.com,8601361598
+CHAR_03,Orman Relief,Dokki,200,Egyptian;Fast Food;Oriental,16:00,23:30,0.95,malakkazzafy4114@gmail.com,8601361598
+CHAR_04,New Cairo Hope,New Cairo,120,Healthy;Italian;Grill,16:30,22:00,0.85,malakkazzafy4114@gmail.com,8601361598

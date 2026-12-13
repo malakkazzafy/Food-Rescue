@@ -1,14 +1,34 @@
-﻿node_modules/
-.next/
-out/
-dist/
-build/
+﻿# Environment variables and secrets
 .env
 .env.*
 !.env.example
-.vercel/
-coverage/
-*.log
+
+# Dependencies
+node_modules/
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Next.js
+.next/
+out/
+build/
+
+# Generated files
+dist/
+*.tsbuildinfo
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Local backups
+backend/food_rescue_backup.db
+
+# OS files
 .DS_Store
 Thumbs.db
-*.tsbuildinfo
+
+# Local SQLite databases - do not upload
+backend/*.db
